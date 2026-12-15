@@ -16,10 +16,12 @@ from app.models import ContextMemory, ResearchGoal
 from app.run_store import delete_run, get_reports_dir, history_html, list_runs, report_file_url, save_run, write_report
 from app.tools.arxiv_search import ArxivSearchTool
 from app.utils import (
+    TLS_VERIFY_ERROR_HELP,
     classify_llm_error,
     fetch_free_models,
     get_deployment_environment,
     is_huggingface_space,
+    is_tls_verification_error,
     logger,
     order_free_models_for_demo,
 )
@@ -29,6 +31,8 @@ global_context = ContextMemory()
 supervisor = SupervisorAgent()
 current_research_goal: Optional[ResearchGoal] = None
 available_models: List[str] = []
+# Problems found at startup that the UI shows in a banner (e.g. TLS failures).
+startup_warnings: List[str] = []
 CONFIGURED_LLM_MODEL = config.get("llm_model", "")
 SAFE_FALLBACK_LLM_MODEL = CONFIGURED_LLM_MODEL or "-- Select Model --"
 CYCLE_TIMEOUT_SECONDS = int(os.getenv("CO_SCIENTIST_CYCLE_TIMEOUT_SECONDS", "300"))
@@ -69,6 +73,8 @@ def fetch_available_models():
 
     except Exception as e:
         logger.error(f"Failed to fetch models from OpenRouter: {e}")
+        if is_tls_verification_error(e) and TLS_VERIFY_ERROR_HELP not in startup_warnings:
+            startup_warnings.append(TLS_VERIFY_ERROR_HELP)
         cached_free_models = fetch_free_models()
         available_models = cached_free_models or ([SAFE_FALLBACK_LLM_MODEL] if SAFE_FALLBACK_LLM_MODEL else [])
 
@@ -727,6 +733,10 @@ def create_gradio_interface():
 
         # Deployment status
         gr.HTML(f'<div class="status-box {status_color}">🔧 Deployment Status: {status_text}</div>')
+
+        # Startup problems (e.g. TLS failures) are shown up front instead of only in the log.
+        if startup_warnings:
+            gr.Markdown("\n\n".join(f"⚠️ **Startup problem:** {w}" for w in startup_warnings))
 
         # Main interface
         with gr.Row():

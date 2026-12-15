@@ -134,6 +134,21 @@ tests.
 
 Based on the AI Co-Scientist research: https://storage.googleapis.com/coscientist_paper/ai_coscientist.pdf
 
+## 🛠️ Troubleshooting
+
+**`SSL: CERTIFICATE_VERIFY_FAILED` / "TLS certificate verification failed"**: a corporate proxy or
+firewall is inspecting HTTPS traffic with its own certificate authority, so Python cannot verify
+`openrouter.ai`. The app shows this as a warning at the top of the page. Point Python at your
+organization's CA bundle (ask your IT team for the `.pem` file) and restart the app:
+
+```bash
+export REQUESTS_CA_BUNDLE=/path/to/ca-bundle.pem   # used by requests (model list)
+export SSL_CERT_FILE=/path/to/ca-bundle.pem        # used by the OpenAI client (LLM calls)
+python app.py
+```
+
+With a python.org install on macOS, also run `/Applications/Python 3.x/Install Certificates.command`.
+
 ## 🤝 Contributing
 
 This is an open-source project. Feel free to contribute improvements, bug fixes, or new features. 

@@ -3,6 +3,7 @@ import logging
 import os
 import random
 import re
+import ssl
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -42,6 +43,37 @@ def redact_secrets(text: str) -> str:
     return text
 
 
+# --- TLS / certificate errors ---
+TLS_VERIFY_ERROR_HELP = (
+    "TLS certificate verification failed while connecting to OpenRouter. This usually means a "
+    "corporate proxy or firewall is inspecting HTTPS traffic with its own certificate authority. "
+    "Point Python at your organization's CA bundle and restart the app, e.g. "
+    "`export REQUESTS_CA_BUNDLE=/path/to/ca-bundle.pem SSL_CERT_FILE=/path/to/ca-bundle.pem`. "
+    "With a python.org install on macOS, also run 'Install Certificates.command'."
+)
+
+
+def is_tls_verification_error(error) -> bool:
+    """True if ``error`` (an exception or message) is a certificate verification failure.
+
+    Walks the exception's cause/context chain, because requests and the OpenAI SDK
+    wrap the underlying ``ssl.SSLCertVerificationError`` (the OpenAI SDK's own
+    message is just "Connection error.").
+    """
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, ssl.SSLCertVerificationError):
+            return True
+        text = str(error).lower()
+        if "certificate verify failed" in text or "certificate_verify_failed" in text:
+            return True
+        if isinstance(error, str):
+            return False
+        error = error.__cause__ or error.__context__
+    return False
+
+
 # --- Error Classification ---
 def classify_llm_error(error_text: str) -> str:
     """Maps a raw LLM/API error string to a short, user-actionable category.
@@ -53,6 +85,8 @@ def classify_llm_error(error_text: str) -> str:
     # Order matters: most specific first.
     if "api key not set" in text or "401" in text or "authentication with openrouter failed" in text:
         return "Missing or invalid API key"
+    if "certificate verify failed" in text or "certificate_verify_failed" in text or "tls certificate" in text:
+        return "TLS certificate verification failed (proxy or custom CA)"
     if "timed out" in text or "timeout" in text:
         return "Model provider timed out"
     if "rate limit" in text:
@@ -267,6 +301,11 @@ def _attempt_model(
 
         except Exception as e:
             error_str = redact_secrets(str(e))
+            if is_tls_verification_error(e):
+                # Every model goes through the same TLS connection, so retrying or
+                # falling back to another model cannot help.
+                logger.error(f"TLS certificate verification failed on '{model}': {error_str}")
+                return f"Error: {TLS_VERIFY_ERROR_HELP}"
             if "401" in error_str or "No auth credentials found" in error_str:
                 logger.error(f"Authentication failed (401 Unauthorized): {error_str}")
                 return (
